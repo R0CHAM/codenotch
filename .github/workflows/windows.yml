@@ -13,10 +13,12 @@ on:
     paths:
       - 'windows/**'
       - '.github/workflows/windows.yml'
+  # Lets a fork run the build and tests before opening a pull request.
+  workflow_dispatch:
 
 jobs:
   build:
-    if: github.repository == 'vinzdg/codenotch'
+    if: github.repository == 'vinzdg/codenotch' || github.event_name == 'workflow_dispatch'
     name: Build and test
     runs-on: windows-latest
     defaults:
