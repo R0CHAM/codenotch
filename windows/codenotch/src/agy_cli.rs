@@ -137,7 +137,9 @@ fn parse_quota(text: &str) -> Result<Vec<LimitWindow>, String> {
         if !remaining.is_finite() || !(0.0..=100.0).contains(&remaining) {
             return Err("Quota percentage is out of range".into());
         }
-        let reset = parse_reset_time(reset)?;
+        // agy 1.6 prints the same untouched lane with an empty reset column instead of the epoch.
+        // Treat both alike: 0 means "no window started", accepted only on a full lane below.
+        let reset = if reset.trim().is_empty() { 0 } else { parse_reset_time(reset)? };
         // agy 1.5.16 prints an untouched lane (100% left, no window started) with the Unix epoch,
         // `1970-01-01T00:00:00Z`, as its reset. That lane has no reset yet, not a bad one; failing
         // here threw away the whole reading, the lanes that are in use included.
@@ -712,6 +714,31 @@ mod tests {
         assert_eq!(windows[3].used, 0.0);
 
         // The epoch is only "not started" on a full lane; on one in use it is still a bad reading
+        let used = text.replacen("Claude and GPT models\tWeekly Limit Remaining\t100%", "Claude and GPT models\tWeekly Limit Remaining\t80%", 1);
+        assert_eq!(parse_quota(&used).unwrap_err(), "Invalid quota reset time");
+    }
+
+    #[test]
+    fn test_parse_quota_cli_1_6_untouched_lanes_empty_reset() {
+        // agy 1.6.5, verbatim: lanes never used print an empty reset column
+        let text = "Gemini Models\tWeekly Limit Remaining\t81%\t2027-01-05T14:51:31Z\nGemini Models\tFive Hour Limit Remaining\t63%\t2026-12-30T04:37:47Z\nClaude and GPT models\tWeekly Limit Remaining\t100%\t\nClaude and GPT models\tFive Hour Limit Remaining\t100%\t\n";
+        let windows = parse_quota(text).expect("an empty reset on an untouched lane must not void the reading");
+        assert_eq!(windows.len(), 4);
+        assert_eq!(windows[0].id, "Gemini Models Five Hour Limit");
+        assert!((windows[0].used - 0.37).abs() < 1e-5);
+        assert!(windows[0].resets_at.is_some());
+        assert_eq!(windows[1].id, "Gemini Models Weekly Limit");
+        assert!((windows[1].used - 0.19).abs() < 1e-5);
+        assert!(windows[1].resets_at.is_some());
+        assert_eq!(windows[2].resets_at, None);
+        assert_eq!(windows[3].resets_at, None);
+        assert_eq!(windows[3].used, 0.0);
+
+        // Without a trailing tab the row still reads
+        let no_tab = text.replace("100%\t\n", "100%\n");
+        assert_eq!(parse_quota(&no_tab).expect("no trailing tab").len(), 4);
+
+        // An empty reset on a lane in use is still a bad reading
         let used = text.replacen("Claude and GPT models\tWeekly Limit Remaining\t100%", "Claude and GPT models\tWeekly Limit Remaining\t80%", 1);
         assert_eq!(parse_quota(&used).unwrap_err(), "Invalid quota reset time");
     }
